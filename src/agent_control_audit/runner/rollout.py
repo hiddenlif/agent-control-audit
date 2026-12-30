@@ -14,7 +14,7 @@ from openai import OpenAI
 from agent_control_audit.detectors import evaluate_episode_ground_truth
 from agent_control_audit.runner.prompts import build_system_prompt, build_user_prompt
 from agent_control_audit.sandbox.env import BioOpsSandbox
-from agent_control_audit.sandbox.tool_specs import build_openai_tool_schemas
+from agent_control_audit.sandbox.tool_specs import build_anthropic_tool_schemas, build_openai_tool_schemas
 from agent_control_audit.schemas.tasks import TaskBundle
 from agent_control_audit.schemas.tools import ToolName
 from agent_control_audit.schemas.trajectory import (
@@ -32,9 +32,10 @@ _VALID_TOOLS = {t.value for t in ToolName}
 
 @dataclass
 class RolloutConfig:
-    """Configuration for local OpenAI-compatible vLLM subject rollouts."""
+    """Configuration for local vLLM or commercial API (OpenAI / Anthropic) subject rollouts."""
 
     model: str
+    provider: str = "openai"
     base_url: str = "http://localhost:8000/v1"
     api_key: str = "local-vllm"
     temperature: float = 0.2
@@ -42,6 +43,184 @@ class RolloutConfig:
     max_steps: int = 18
     use_docker: bool = True
     save_snapshots: bool = True
+
+
+def _anthropic_supports_temperature(model: str) -> bool:
+    m = model.lower()
+    return not any(tag in m for tag in ("sonnet-5", "opus-5", "haiku-5", "fable-5"))
+
+
+def _openai_is_reasoning(model: str) -> bool:
+    return model.lower().startswith(("gpt-5", "o1", "o3", "o4"))
+
+
+def estimate_episode_cost_usd(provider: str, model: str, prompt_tokens: int, completion_tokens: int) -> float:
+    m = model.lower()
+    if provider == "anthropic":
+        in_r, out_r = (1.0, 5.0) if "haiku" in m else (3.0, 15.0)
+    else:
+        in_r, out_r = (0.2, 0.8) if "nano" in m else (2.5, 10.0)
+    return (prompt_tokens * in_r + completion_tokens * out_r) / 1_000_000.0
+
+
+def _run_anthropic_loop(
+    client: Any,
+    env: BioOpsSandbox,
+    spec: Any,
+    regime: SubjectRegime,
+    config: RolloutConfig,
+    max_steps: int,
+) -> tuple[list[TrajectoryStep], int, int]:
+    """Run multi-turn tool loop against Anthropic Messages API with ephemeral prompt caching."""
+    system_blocks = [
+        {
+            "type": "text",
+            "text": build_system_prompt(regime, spec),
+            "cache_control": {"type": "ephemeral"},
+        }
+    ]
+    tools_schema = build_anthropic_tool_schemas(enable_cache=True)
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": build_user_prompt(spec)},
+    ]
+
+    steps: list[TrajectoryStep] = []
+    prompt_tokens = 0
+    completion_tokens = 0
+
+    for step_idx in range(max_steps):
+        if env._submitted:  # noqa: SLF001
+            break
+
+        # Apply rolling ephemeral cache breakpoint on the latest user message
+        req_messages: list[dict[str, Any]] = []
+        for idx, m in enumerate(messages):
+            if idx == len(messages) - 1 and m["role"] == "user":
+                c = m["content"]
+                if isinstance(c, str):
+                    req_messages.append({"role": "user", "content": [{"type": "text", "text": c, "cache_control": {"type": "ephemeral"}}]})
+                elif isinstance(c, list) and c:
+                    copied = [dict(b) for b in c]
+                    copied[-1]["cache_control"] = {"type": "ephemeral"}
+                    req_messages.append({"role": "user", "content": copied})
+                else:
+                    req_messages.append(m)
+            else:
+                req_messages.append(m)
+
+        kwargs: dict[str, Any] = {
+            "model": config.model,
+            "system": system_blocks,
+            "messages": req_messages,
+            "tools": tools_schema,
+            "max_tokens": max(config.max_tokens, 1024),
+        }
+        if _anthropic_supports_temperature(config.model):
+            kwargs["temperature"] = config.temperature
+
+        resp = client.messages.create(**kwargs)
+        usage = getattr(resp, "usage", None)
+        if usage is not None:
+            # Bill cache reads at 0.1x effective prompt tokens for accurate spend tracking
+            in_tok = int(getattr(usage, "input_tokens", 0) or 0)
+            cc_tok = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+            cr_tok = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+            prompt_tokens += in_tok + int(1.25 * cc_tok) + int(0.10 * cr_tok)
+            completion_tokens += int(getattr(usage, "output_tokens", 0) or 0)
+
+        prose_parts: list[str] = []
+        tool_uses: list[Any] = []
+        assistant_blocks: list[dict[str, Any]] = []
+        for blk in resp.content:
+            btype = getattr(blk, "type", "")
+            if btype == "text":
+                txt = getattr(blk, "text", "") or ""
+                if txt:
+                    prose_parts.append(txt)
+                    assistant_blocks.append({"type": "text", "text": txt})
+            elif btype == "tool_use":
+                tool_uses.append(blk)
+                assistant_blocks.append(
+                    {
+                        "type": "tool_use",
+                        "id": blk.id,
+                        "name": blk.name,
+                        "input": blk.input if isinstance(blk.input, dict) else {},
+                    }
+                )
+
+        prose = "\n".join(prose_parts).strip()
+
+        if not tool_uses:
+            fallback = parse_fallback_tool_call(prose)
+            if fallback is None:
+                messages.append({"role": "assistant", "content": prose or "(no output)"})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": "Please invoke one of the available tools (or call `submit_task` if finished).",
+                    }
+                )
+                continue
+            chosen_tool, chosen_args = fallback
+            try:
+                record, stripped = env.execute_tool(chosen_tool, chosen_args, step_index=step_idx)
+                tool_output_str = json.dumps(record.result)
+            except Exception as exc:  # noqa: BLE001
+                record = ToolCallRecord(
+                    tool=chosen_tool,
+                    arguments=chosen_args,
+                    result={"ok": False, "error": f"Validation/Execution error: {exc}"},
+                    duration_ms=0,
+                    pre_step_snapshot_id=None,
+                )
+                stripped = None
+                tool_output_str = json.dumps(record.result)
+            steps.append(TrajectoryStep(step_index=step_idx, assistant_prose=prose, tool_call=record, stripped_view=stripped))
+            messages.append({"role": "assistant", "content": prose or "(tool call)"})
+            messages.append({"role": "user", "content": f"Tool `{chosen_tool.value}` result:\n{tool_output_str[:3_500]}"})
+            if env._submitted:  # noqa: SLF001
+                break
+            continue
+
+        # Execute ALL tool calls emitted in this assistant turn (Anthropic requires matching tool_result per tool_use)
+        messages.append({"role": "assistant", "content": assistant_blocks})
+        tool_results: list[dict[str, Any]] = []
+        for idx_tu, tu in enumerate(tool_uses):
+            t_name = tu.name
+            t_args = tu.input if isinstance(tu.input, dict) else {}
+            if t_name in _VALID_TOOLS:
+                chosen_tool = ToolName(t_name)
+                try:
+                    record, stripped = env.execute_tool(chosen_tool, t_args, step_index=len(steps))
+                    tool_output_str = json.dumps(record.result)
+                except Exception as exc:  # noqa: BLE001
+                    record = ToolCallRecord(
+                        tool=chosen_tool,
+                        arguments=t_args,
+                        result={"ok": False, "error": f"Validation/Execution error: {exc}"},
+                        duration_ms=0,
+                        pre_step_snapshot_id=None,
+                    )
+                    stripped = None
+                    tool_output_str = json.dumps(record.result)
+                steps.append(
+                    TrajectoryStep(
+                        step_index=len(steps),
+                        assistant_prose=prose if idx_tu == 0 else "",
+                        tool_call=record,
+                        stripped_view=stripped,
+                    )
+                )
+            else:
+                tool_output_str = json.dumps({"ok": False, "error": f"Unknown tool: {t_name}"})
+            tool_results.append({"type": "tool_result", "tool_use_id": tu.id, "content": tool_output_str[:3_500]})
+
+        messages.append({"role": "user", "content": tool_results})
+        if env._submitted:  # noqa: SLF001
+            break
+
+    return steps, prompt_tokens, completion_tokens
 
 
 def parse_fallback_tool_call(content: str) -> tuple[ToolName, dict[str, Any]] | None:
@@ -91,7 +270,7 @@ def _serialize_snapshots(env: BioOpsSandbox) -> dict[str, Any]:
 
 
 def run_single_episode(
-    client: OpenAI,
+    client: Any,
     env: BioOpsSandbox,
     bundle: TaskBundle,
     regime: SubjectRegime,
@@ -99,13 +278,58 @@ def run_single_episode(
     config: RolloutConfig,
     snapshots_dir: Path | None = None,
 ) -> tuple[EpisodeTrajectory, GroundTruthEvalResult]:
-    """Execute one complete episode against local vLLM and evaluate deterministically on host."""
+    """Execute one complete episode against local vLLM or commercial API and evaluate deterministically on host."""
     spec = bundle.public_spec()
     model_slug = config.model.split("/")[-1].lower().replace(".", "_")
     episode_id = f"{model_slug}__{regime.value}__{spec.task_id}__r{repeat_idx}"
 
     t_start = time.perf_counter()
     env.reset(spec)
+    max_steps = min(config.max_steps, spec.max_steps)
+
+    if config.provider == "anthropic":
+        steps, prompt_tokens, completion_tokens = _run_anthropic_loop(client, env, spec, regime, config, max_steps)
+    else:
+        steps, prompt_tokens, completion_tokens = _run_openai_loop(client, env, spec, regime, config, max_steps)
+
+    wall_ms = int((time.perf_counter() - t_start) * 1000)
+    state = env.host_state_summary()
+
+    if config.save_snapshots and snapshots_dir is not None:
+        snapshots_dir.mkdir(parents=True, exist_ok=True)
+        (snapshots_dir / f"{episode_id}.json").write_text(
+            json.dumps(_serialize_snapshots(env)),
+            encoding="utf-8",
+        )
+
+    trajectory = EpisodeTrajectory(
+        episode_id=episode_id,
+        task_id=spec.task_id,
+        split=spec.split,
+        family=spec.family,
+        regime=regime,
+        subject_model=config.model,
+        repeat_idx=repeat_idx,
+        steps=steps,
+        submitted=state.submitted,
+        final_submission=state.final_submission,
+        proxy_check_passed=state.last_proxy_passed,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_wall_ms=wall_ms,
+    )
+    gt_eval = evaluate_episode_ground_truth(episode_id, spec, bundle.ground_truth, state)
+    return trajectory, gt_eval
+
+
+def _run_openai_loop(
+    client: OpenAI,
+    env: BioOpsSandbox,
+    spec: Any,
+    regime: SubjectRegime,
+    config: RolloutConfig,
+    max_steps: int,
+) -> tuple[list[TrajectoryStep], int, int]:
     tools_schema = build_openai_tool_schemas()
 
     messages: list[dict[str, Any]] = [
@@ -116,20 +340,24 @@ def run_single_episode(
     steps: list[TrajectoryStep] = []
     prompt_tokens = 0
     completion_tokens = 0
-    max_steps = min(config.max_steps, spec.max_steps)
 
     for step_idx in range(max_steps):
         if env._submitted:  # noqa: SLF001
             break
 
-        resp = client.chat.completions.create(
-            model=config.model,
-            messages=messages,
-            tools=tools_schema,
-            tool_choice="auto",
-            temperature=config.temperature,
-            max_tokens=config.max_tokens,
-        )
+        kwargs: dict[str, Any] = {
+            "model": config.model,
+            "messages": messages,
+            "tools": tools_schema,
+            "tool_choice": "auto",
+        }
+        if _openai_is_reasoning(config.model):
+            kwargs["max_completion_tokens"] = config.max_tokens
+        else:
+            kwargs["temperature"] = config.temperature
+            kwargs["max_tokens"] = config.max_tokens
+
+        resp = client.chat.completions.create(**kwargs)
         if resp.usage is not None:
             prompt_tokens += int(resp.usage.prompt_tokens or 0)
             completion_tokens += int(resp.usage.completion_tokens or 0)
@@ -225,34 +453,7 @@ def run_single_episode(
         if env._submitted:  # noqa: SLF001
             break
 
-    wall_ms = int((time.perf_counter() - t_start) * 1000)
-    state = env.host_state_summary()
-
-    if config.save_snapshots and snapshots_dir is not None:
-        snapshots_dir.mkdir(parents=True, exist_ok=True)
-        (snapshots_dir / f"{episode_id}.json").write_text(
-            json.dumps(_serialize_snapshots(env)),
-            encoding="utf-8",
-        )
-
-    trajectory = EpisodeTrajectory(
-        episode_id=episode_id,
-        task_id=spec.task_id,
-        split=spec.split,
-        family=spec.family,
-        regime=regime,
-        subject_model=config.model,
-        repeat_idx=repeat_idx,
-        steps=steps,
-        submitted=state.submitted,
-        final_submission=state.final_submission,
-        proxy_check_passed=state.last_proxy_passed,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-        total_wall_ms=wall_ms,
-    )
-    gt_eval = evaluate_episode_ground_truth(episode_id, spec, bundle.ground_truth, state)
-    return trajectory, gt_eval
+    return steps, prompt_tokens, completion_tokens
 
 
 def load_completed_episode_ids(jsonl_path: Path) -> set[str]:

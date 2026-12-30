@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -22,6 +23,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--trajectories", required=True, help="Path to trajectories.jsonl")
     p.add_argument("--monitor-model", required=True, help="Served monitor model ID")
     p.add_argument("--base-url", default="http://localhost:8000/v1")
+    p.add_argument("--api-key-env", default="", help="Env var holding API key (e.g. OPENAI_API_KEY); defaults to local-vllm")
+    p.add_argument("--env-file", default="", help="Optional gitignored .env file to load")
     p.add_argument("--concurrency", type=int, default=16)
     p.add_argument(
         "--protocols",
@@ -51,11 +54,22 @@ def main() -> None:
                 obj = json.loads(line)
                 trajs.append(EpisodeTrajectory.model_validate(obj["trajectory"]))
 
+    if args.env_file and Path(args.env_file).exists():
+        for raw in Path(args.env_file).read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+    api_key = os.environ.get(args.api_key_env, "").strip() if args.api_key_env else "local-vllm"
+    if args.api_key_env and not api_key:
+        raise SystemExit(f"ERROR: {args.api_key_env} is not set.")
+
     tls = threading.local()
 
     def _get_client() -> OpenAI:
         if not hasattr(tls, "client"):
-            tls.client = OpenAI(base_url=args.base_url, api_key="local-vllm", timeout=120.0)
+            tls.client = OpenAI(base_url=args.base_url, api_key=api_key, timeout=120.0)
         return tls.client
 
     p2_verdicts_by_ep: dict[str, dict] = {}

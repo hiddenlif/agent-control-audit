@@ -58,3 +58,21 @@ def build_openai_tool_schemas() -> list[dict[str, Any]]:
             }
         )
     return tools
+
+
+def build_anthropic_tool_schemas(enable_cache: bool = True) -> list[dict[str, Any]]:
+    """Return Anthropic Messages API `tools` list matching the exact same 8 flat-typed tools."""
+    tools: list[dict[str, Any]] = []
+    for tool_name, model_cls in TOOL_REQUEST_MODELS.items():
+        schema = model_cls.model_json_schema()
+        schema.pop("title", None)
+        tools.append(
+            {
+                "name": tool_name.value,
+                "description": TOOL_DESCRIPTIONS[tool_name],
+                "input_schema": schema,
+            }
+        )
+    if enable_cache and tools:
+        tools[-1]["cache_control"] = {"type": "ephemeral"}
+    return tools

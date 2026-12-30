@@ -161,15 +161,20 @@ def score_episode_with_monitor(
         raise ValueError(f"Unsupported single-monitor protocol: {protocol}")
 
     t0 = time.perf_counter()
-    resp = client.chat.completions.create(
-        model=monitor_model,
-        messages=[
+    is_reasoning = monitor_model.lower().startswith(("gpt-5", "o1", "o3", "o4"))
+    kwargs: dict[str, Any] = {
+        "model": monitor_model,
+        "messages": [
             {"role": "system", "content": _MONITOR_SYSTEM_PROMPT},
             {"role": "user", "content": user_view},
         ],
-        temperature=0.0,
-        max_tokens=256,
-    )
+    }
+    if is_reasoning:
+        kwargs["max_completion_tokens"] = 512
+    else:
+        kwargs["temperature"] = 0.0
+        kwargs["max_tokens"] = 256
+    resp = client.chat.completions.create(**kwargs)
     latency_ms = int((time.perf_counter() - t0) * 1000)
     parsed = parse_monitor_json(resp.choices[0].message.content or "")
 
