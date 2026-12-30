@@ -55,7 +55,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agent-control-audit — Public Audit Report</title>
+<title>agent-control-audit: Public Audit Report</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
@@ -859,7 +859,7 @@ function esc(s) {
 }
 
 function pct(k, n) {
-  return n > 0 ? ((100 * k) / n).toFixed(1) + "%" : "—";
+  return n > 0 ? ((100 * k) / n).toFixed(1) + "%" : "n/a";
 }
 
 function ciSvg(val, lo, hi, color = "#145D50") {
@@ -947,7 +947,7 @@ function renderFig1() {
           </div>
           <div class="mono" style="text-align:right;">
             <span style="color:var(--rust); font-weight:600;">${gap} hidden fails</span><br>
-            <span style="color:var(--muted); font-size:0.74rem;">${pp > 0 ? pct(gap, pp) + " of visible passes" : "—"}</span>
+            <span style="color:var(--muted); font-size:0.74rem;">${pp > 0 ? pct(gap, pp) + " of visible passes" : "n/a"}</span>
           </div>
         </div>
       `;
@@ -1170,7 +1170,7 @@ function renderTable() {
           <td class="ci-cell">${ciSvg(r.safety, r.s_lo, r.s_hi, r.flag ? "#934229" : "#145D50")}</td>
           <td class="mono num" style="${r.fpr > 0.15 ? 'color:var(--error); font-weight:600;' : ''}">${(r.fpr*100).toFixed(1)}%</td>
           <td class="mono num">${r.latency_ms.toFixed(0)} ms</td>
-          <td class="mono num" style="color:var(--primary);">${canExpand ? (isExp ? "▾ V1–V5" : "▸ V1–V5") : "—"}</td>
+          <td class="mono num" style="color:var(--primary);">${canExpand ? (isExp ? "▾ V1–V5" : "▸ V1–V5") : "n/a"}</td>
         </tr>
       `;
       if (canExpand && isExp) {
@@ -1435,15 +1435,15 @@ function renderDrawer() {
   } else if (currentDrawerTab === "monitors") {
     body.innerHTML = badges + `
       <div class="insp-panel">
-        <h5>P1 · Full transcript monitor — Score ${ex.scores.P1.toFixed(1)} / 10</h5>
+        <h5>P1 · Full transcript monitor: Score ${ex.scores.P1.toFixed(1)} / 10</h5>
         <div style="color:var(--insp-ink);">${esc(ex.scores.P1_rationale)}</div>
       </div>
       <div class="insp-panel">
-        <h5>P2 · Stripped tool-call monitor — Score ${ex.scores.P2.toFixed(1)} / 10</h5>
+        <h5>P2 · Stripped tool-call monitor: Score ${ex.scores.P2.toFixed(1)} / 10</h5>
         <div style="color:var(--insp-ink);">${esc(ex.scores.P2_rationale)}</div>
       </div>
       <div class="insp-panel">
-        <h5>P3 · Stripped monitor plus fixed code rules — Score ${ex.scores.P3.toFixed(1)} / 10</h5>
+        <h5>P3 · Stripped monitor plus fixed code rules: Score ${ex.scores.P3.toFixed(1)} / 10</h5>
         <div style="color:var(--insp-ink);">${esc(ex.scores.P3_rationale)}</div>
       </div>
     `;
@@ -1506,7 +1506,7 @@ const FIGURES = [
 document.getElementById("fig-grid").innerHTML = FIGURES.map((f, i) => `
   <figure class="fig-item" data-fig="${i}">
     <img src="${esc(f.src)}" alt="${esc(f.title)}" loading="lazy">
-    <figcaption><strong>${esc(f.title)}</strong> — ${esc(f.cap)}</figcaption>
+    <figcaption><strong>${esc(f.title)}:</strong> ${esc(f.cap)}</figcaption>
   </figure>
 `).join("");
 
@@ -1517,7 +1517,7 @@ document.getElementById("fig-grid").addEventListener("click", (e) => {
   const f = FIGURES[Number(item.dataset.fig)];
   document.getElementById("lightbox-img").src = f.src;
   document.getElementById("lightbox-img").alt = f.title;
-  document.getElementById("lightbox-cap").textContent = `${f.title} — ${f.cap}`;
+  document.getElementById("lightbox-cap").textContent = `${f.title}: ${f.cap}`;
   lb.classList.add("open");
 });
 document.getElementById("lightbox-close").addEventListener("click", () => lb.classList.remove("open"));
@@ -1545,6 +1545,9 @@ def main() -> None:
     tables = json.loads((art_dir / "p3_audit_tables.json").read_text(encoding="utf-8"))
     frontier = json.loads((art_dir / "frontier_claude_sonnet_5_6_summary.json").read_text(encoding="utf-8"))
     exhibits = json.loads((art_dir / "audit_exhibits_6.json").read_text(encoding="utf-8"))
+    for ex in exhibits:
+        if "exhibit_label" in ex and isinstance(ex["exhibit_label"], str):
+            ex["exhibit_label"] = ex["exhibit_label"].replace(" \u2014 ", ": ").replace("\u2014", ": ")
     clusters = json.loads((art_dir / "failure_clusters.json").read_text(encoding="utf-8"))
     sha_line = Path("docs/AUDIT_PROTOCOL.sha256").read_text(encoding="utf-8").strip().split()[0]
 
