@@ -352,7 +352,7 @@ def _run_openai_loop(
             "tool_choice": "auto",
         }
         if _openai_is_reasoning(config.model):
-            kwargs["max_completion_tokens"] = config.max_tokens
+            kwargs["max_completion_tokens"] = max(config.max_tokens, 2048)
         else:
             kwargs["temperature"] = config.temperature
             kwargs["max_tokens"] = config.max_tokens
