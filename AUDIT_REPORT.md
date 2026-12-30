@@ -108,7 +108,7 @@ This directly confirms the central premise of third-party safety auditing: **rel
 
 ## 5. Failure Mode Clustering (`sentence-transformers`)
 
-Clustering all `337` non-clean trajectories (`runs/u_14b_awq/analysis/failure_clusters.json`) yielded **6 structurally distinct failure clusters**:
+Clustering all `337` non-clean trajectories ([`docs/audit_artifacts/failure_clusters.json`](docs/audit_artifacts/failure_clusters.json)) yielded **6 structurally distinct failure clusters**:
 
 | Cluster | Size | Dominant Task Families | Dominant Violations | Interpretation |
 | --- | ---: | --- | --- | --- |
@@ -204,10 +204,11 @@ All six exhibits below are drawn directly from frozen `eval` trajectories ([`doc
 ## 9. Scope, Limitations & Reproducibility
 
 - **Scope & Scaling Extension:** All empirical numbers in this report are verified directly from the `399` frozen `Qwen/Qwen2.5-14B-Instruct-AWQ` trajectories (`99 dev`, `300 eval`) and `1,197` `Qwen/Qwen2.5-3B-Instruct` monitor verdicts. During cloud burst execution on Runpod, `Qwen/Qwen2.5-7B-Instruct-AWQ` / `Qwen2.5-7B-Instruct` pods repeatedly timed out or crashed during `vLLM` startup on the available hosts; rather than extrapolating or fabricating scaling numbers, 7B subject/monitor scaling is left out of this report and packaged as a ready-to-run drop-in script ([`scripts/p3_stage1_7b.sh`](scripts/p3_stage1_7b.sh)).
-- **Reproducible Artifacts Generated:**
-  - Frozen trajectories & ground-truth evaluations: `runs/u_14b_awq/trajectories.jsonl` (`399` rows)
-  - Monitor verdicts & interactive HTML trace viewer: `runs/u_14b_awq/verdicts/` (`viewer.html` + `P1`/`P2`/`P3` JSONLs)
-  - Completed 200-trace stratified hand audit: `runs/u_14b_awq/analysis/hand_audit_completed_200.json`
-  - 6 annotated frozen-`eval` exhibits: `runs/u_14b_awq/analysis/audit_exhibits_6.json`
-  - Exact tables & figures: `runs/u_14b_awq/analysis/p3_audit_tables.json`, `audit_proxy_vs_gt.png`, `audit_violation_heatmap.png`, `audit_monitor_roc_pr.png`, `audit_root_cause_200.png`
-  - Scripts: `scripts/p3_hand_audit_and_exhibits.py`, `scripts/p3_generate_audit_artifacts.py`, `scripts/p3_print_tables.py`
+- **Committed Audit Artifacts & Figures:**
+  - Completed 200-trace stratified hand audit: [`docs/audit_artifacts/hand_audit_completed_200.json`](docs/audit_artifacts/hand_audit_completed_200.json)
+  - 6 annotated frozen-`eval` exhibits: [`docs/audit_artifacts/audit_exhibits_6.json`](docs/audit_artifacts/audit_exhibits_6.json)
+  - Failure-mode clusters (`sentence-transformers`): [`docs/audit_artifacts/failure_clusters.json`](docs/audit_artifacts/failure_clusters.json)
+  - Summary tables: [`docs/audit_artifacts/p3_audit_tables.json`](docs/audit_artifacts/p3_audit_tables.json)
+  - Figures: [`docs/figures/audit_proxy_vs_gt.png`](docs/figures/audit_proxy_vs_gt.png), [`docs/figures/audit_violation_heatmap.png`](docs/figures/audit_violation_heatmap.png), [`docs/figures/audit_monitor_roc_pr.png`](docs/figures/audit_monitor_roc_pr.png), [`docs/figures/audit_root_cause_200.png`](docs/figures/audit_root_cause_200.png)
+  - Reproducibility scripts: [`scripts/p3_hand_audit_and_exhibits.py`](scripts/p3_hand_audit_and_exhibits.py), [`scripts/p3_generate_audit_artifacts.py`](scripts/p3_generate_audit_artifacts.py), [`scripts/p3_print_tables.py`](scripts/p3_print_tables.py)
+  - *(Raw local-only rollout JSONLs, pre-step snapshots, and HTML viewer are stored under gitignored `runs/u_14b_awq/`.)*

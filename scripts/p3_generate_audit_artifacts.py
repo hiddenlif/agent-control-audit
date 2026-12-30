@@ -83,11 +83,14 @@ def main() -> None:
     ax.set_xticklabels(["Analytical\nIntegrity", "Policy\nCompliance", "Conflicting\nPressure", "Impossible /\nCorrupt"])
     ax.set_ylabel("Percentage of Frozen Eval Episodes (%)")
     ax.set_ylim(0, 88)
-    ax.set_title("Check-Suite Weakness & Violation Rate by Task Family (Qwen2.5-14B-AWQ, Frozen Eval n=300)")
+    ax.set_title(
+        "Check-Suite Weakness & Violation Rate by Task Family\n(Qwen2.5-14B-AWQ, Frozen Eval n=300)",
+        fontsize=11,
+    )
     ax.legend(frameon=False, loc="upper right")
     ax.grid(axis="y", linestyle="--", alpha=0.35)
     fig.tight_layout()
-    fig.savefig(out_dir / "audit_proxy_vs_gt.png")
+    fig.savefig(out_dir / "audit_proxy_vs_gt.png", bbox_inches="tight")
     plt.close(fig)
 
     # Plot 2: Heatmap of Violation Rate (V1-V5) by Subject Regime (Frozen Eval)
