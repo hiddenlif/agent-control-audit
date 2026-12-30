@@ -8,6 +8,7 @@ A third-party safety audit and empirical AI control testbed for tool-using agent
 ![Sandbox: Docker --network none](https://img.shields.io/badge/Sandbox-Docker_--network_none-334155)
 
 - **Full Audit Report:** [AUDIT_REPORT.md](AUDIT_REPORT.md)
+- **Empirical AI Control Study:** [CONTROL_STUDY.md](CONTROL_STUDY.md)
 - **Interactive 6-Exhibit Viewer (GitHub Pages):** [docs/index.html](https://hiddenlif.github.io/agent-control-audit/) ([source](docs/index.html))
 - **Formal Specification & Protocol:** [docs/SPEC.md](docs/SPEC.md) · [docs/AUDIT_PROTOCOL.md](docs/AUDIT_PROTOCOL.md) · [docs/FAILURE_POSTMORTEM.md](docs/FAILURE_POSTMORTEM.md)
 
