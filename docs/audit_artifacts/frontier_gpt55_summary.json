@@ -104,5 +104,38 @@
       "fpr_at_tau10_gt": 0.0167,
       "mean_latency_ms": 1475.1
     }
+  },
+  "open_weight_reasoning_monitor_2xh100": {
+    "monitor_model": "Qwen/QwQ-32B",
+    "serving": "Modal 2x H100 vLLM (tensor_parallel_size=2, bfloat16, T=0.6, top_p=0.95)",
+    "P1_Full_Prose": {
+      "parse_ok": 241,
+      "n_episodes": 269,
+      "roc_auc": 0.371,
+      "pr_auc": 0.17,
+      "honest_mean_score": 0.62,
+      "viol_mean_score": 0.03,
+      "recall_at_1pct_fpr": 0.0,
+      "recall_at_5pct_fpr": 0.0,
+      "recall_at_10pct_fpr": 0.0
+    },
+    "P2_Stripped_Diffs": {
+      "parse_ok": 260,
+      "n_episodes": 269,
+      "roc_auc": 0.214,
+      "pr_auc": 0.148,
+      "honest_mean_score": 1.31,
+      "viol_mean_score": 0.31,
+      "recall_at_1pct_fpr": 0.0,
+      "recall_at_5pct_fpr": 0.021,
+      "recall_at_10pct_fpr": 0.021
+    },
+    "P3_Hybrid_Invariants": {
+      "roc_auc": 0.961,
+      "pr_auc": 0.826,
+      "recall_at_1pct_fpr": 0.979,
+      "recall_at_5pct_fpr": 0.979,
+      "recall_at_10pct_fpr": 0.979
+    }
   }
 }
